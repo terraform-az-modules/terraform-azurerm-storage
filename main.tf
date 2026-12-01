@@ -337,6 +337,7 @@ resource "azurerm_storage_management_policy" "lifecycle_management" {
   count              = local.create_storage_mgmt_policy ? 1 : 0
   storage_account_id = azurerm_storage_account.storage[0].id
 
+
   dynamic "rule" {
     for_each = var.management_policy
     iterator = it
@@ -345,7 +346,7 @@ resource "azurerm_storage_management_policy" "lifecycle_management" {
       enabled = true
       filters {
         prefix_match = it.value.prefix_match
-        blob_types   = ["blockBlob"]
+        blob_types   = it.value.blob_types
       }
       actions {
         base_blob {
@@ -362,15 +363,21 @@ resource "azurerm_storage_management_policy" "lifecycle_management" {
           tier_to_cold_after_days_since_last_access_time_greater_than    = it.value.tier_to_cold_after_days_since_last_access_time_greater_than
           tier_to_cool_after_days_since_last_access_time_greater_than    = it.value.tier_to_cool_after_days_since_last_access_time_greater_than
         }
-        snapshot {
-          delete_after_days_since_creation_greater_than                  = it.value.snapshot_delete_after_days
-          tier_to_archive_after_days_since_last_tier_change_greater_than = it.value.tier_to_archive_after_days_since_last_tier_change_greater_than
-          tier_to_cold_after_days_since_creation_greater_than            = it.value.tier_to_cold_after_days_since_creation_greater_than
+        dynamic "snapshot" {
+          for_each = (it.value.snapshot_delete_after_days != null || it.value.tier_to_archive_after_days_since_last_tier_change_greater_than != null || it.value.tier_to_cold_after_days_since_creation_greater_than != null) ? [1] : []
+          content {
+            delete_after_days_since_creation_greater_than                  = it.value.snapshot_delete_after_days
+            tier_to_archive_after_days_since_last_tier_change_greater_than = it.value.tier_to_archive_after_days_since_last_tier_change_greater_than
+            tier_to_cold_after_days_since_creation_greater_than            = it.value.tier_to_cold_after_days_since_creation_greater_than
+          }
         }
-        version {
-          change_tier_to_archive_after_days_since_creation = it.value.change_tier_to_archive_after_days_since_creation
-          change_tier_to_cool_after_days_since_creation    = it.value.change_tier_to_cool_after_days_since_creation
-          delete_after_days_since_creation                 = it.value.delete_after_days_since_creation
+        dynamic "version" {
+          for_each = (it.value.change_tier_to_archive_after_days_since_creation != null || it.value.change_tier_to_cool_after_days_since_creation != null || it.value.delete_after_days_since_creation != null) ? [1] : []
+          content {
+            change_tier_to_archive_after_days_since_creation = it.value.change_tier_to_archive_after_days_since_creation
+            change_tier_to_cool_after_days_since_creation    = it.value.change_tier_to_cool_after_days_since_creation
+            delete_after_days_since_creation                 = it.value.delete_after_days_since_creation
+          }
         }
       }
     }
@@ -381,29 +388,35 @@ resource "azurerm_storage_management_policy" "lifecycle_management" {
 ## Private Endpoint - Create private endpoint for storage account.
 ##-----------------------------------------------------------------------------
 resource "azurerm_private_endpoint" "pep" {
-  count               = var.enabled && var.enable_private_endpoint ? 1 : 0
-  name                = var.resource_position_prefix ? format("pe-%s", azurerm_storage_account.storage[0].name) : format("%s-pe", azurerm_storage_account.storage[0].name)
+  for_each            = local.private_endpoints
+  name                = var.resource_position_prefix ? format("pe-%s%s", azurerm_storage_account.storage[0].name, each.key == "blob" ? "" : "-${each.key}") : format("%s%s-pe", azurerm_storage_account.storage[0].name, each.key == "blob" ? "" : "-${each.key}")
   location            = var.location
   resource_group_name = var.resource_group_name
   subnet_id           = var.subnet_id
   tags                = module.labels.tags
 
   private_dns_zone_group {
-    name                 = var.resource_position_prefix ? format("pdz-%s", local.name) : format("%s-pdz", local.name)
-    private_dns_zone_ids = [var.private_dns_zone_ids]
+    name                 = var.resource_position_prefix ? format("pdz-%s%s", local.name, each.key == "blob" ? "" : "-${each.key}") : format("%s%s-pdz", local.name, each.key == "blob" ? "" : "-${each.key}")
+    private_dns_zone_ids = [each.value]
   }
 
   private_service_connection {
-    name                           = var.resource_position_prefix ? format("psc-%s", local.name) : format("%s-psc", local.name)
+    name                           = var.resource_position_prefix ? format("psc-%s%s", local.name, each.key == "blob" ? "" : "-${each.key}") : format("%s%s-psc", local.name, each.key == "blob" ? "" : "-${each.key}")
     is_manual_connection           = false
     private_connection_resource_id = azurerm_storage_account.storage[0].id
-    subresource_names              = ["blob"]
+    subresource_names              = [each.key]
   }
   lifecycle {
     ignore_changes = [
       tags,
     ]
   }
+}
+
+# count -> for_each: existing blob PE keeps its state, no recreate.
+moved {
+  from = azurerm_private_endpoint.pep[0]
+  to   = azurerm_private_endpoint.pep["blob"]
 }
 
 ##-----------------------------------------------------------------------------------------------------------------
@@ -462,7 +475,7 @@ resource "azurerm_monitor_diagnostic_setting" "storage_nic" {
   depends_on                     = [azurerm_private_endpoint.pep]
   count                          = local.create_monitor_diagnostic_nic ? 1 : 0
   name                           = var.resource_position_prefix ? format("nic-diag-sa-%s", local.name) : format("%s-nic-diag-sa", local.name)
-  target_resource_id             = element(azurerm_private_endpoint.pep[count.index].network_interface[*].id, count.index)
+  target_resource_id             = azurerm_private_endpoint.pep["blob"].network_interface[0].id
   storage_account_id             = var.storage_account_id
   eventhub_name                  = var.eventhub_name
   eventhub_authorization_rule_id = var.eventhub_authorization_rule_id

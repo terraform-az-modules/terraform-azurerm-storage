@@ -9,4 +9,8 @@ locals {
   create_monitor_diagnostic_nic     = var.enabled && var.enable_diagnostic && var.enable_private_endpoint
   create_advanced_threat_protection = var.enabled && var.enable_advanced_threat_protection
   create_queue_properties           = var.enabled && var.enable_queue_properties && var.queue_properties_logging != null && contains(["Storage", "StorageV2"], var.account_kind)
+
+  # blob (existing private_dns_zone_ids) + any extra sub-resources, one PE each.
+  private_endpoints = var.enabled && var.enable_private_endpoint ? merge({ blob = var.private_dns_zone_ids }, var.additional_private_endpoints) : {}
+
 }
