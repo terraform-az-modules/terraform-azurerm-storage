@@ -564,6 +564,17 @@ variable "private_dns_zone_ids" {
   default     = null
 }
 
+variable "additional_private_endpoints" {
+  type        = map(string)
+  default     = {}
+  description = "Extra private endpoints beyond blob, as sub-resource => private DNS zone ID, e.g. { dfs = <privatelink.dfs zone id> }. Created only when enable_private_endpoint is true; uses the same subnet_id."
+
+  validation {
+    condition     = alltrue([for k in keys(var.additional_private_endpoints) : contains(["dfs", "file", "queue", "table", "web"], k)])
+    error_message = "additional_private_endpoints keys must be one of: dfs, file, queue, table, web (blob always comes from private_dns_zone_ids)."
+  }
+}
+
 ##-----------------------------------------------------------------------------
 ## Data Protection
 ##-----------------------------------------------------------------------------

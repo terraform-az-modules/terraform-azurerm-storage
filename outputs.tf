@@ -63,3 +63,8 @@ output "queues" {
   value       = { for q in azurerm_storage_queue.queues : q.name => q.id }
 }
 
+output "private_endpoint_ids" {
+  description = "Map of private endpoint sub-resource => private endpoint ID (blob plus any additional_private_endpoints)."
+  value       = { for k, pe in azurerm_private_endpoint.pep : k => pe.id }
+}
+
